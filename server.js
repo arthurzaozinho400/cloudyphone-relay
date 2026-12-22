@@ -79,11 +79,29 @@ function handle(ws, msg) {
     case 'hello': {
       const uuid = String(msg.uuid || '');
       const name = String(msg.name || 'Player');
-      st.uuid = uuid; st.name = name; st.authed = true;
-      const old = byUuid.get(uuid);
+      st.uuid = uuid; st.name = name; st.authed = false;
+      st.pendingHello = msg;
+      // Real client expects Challenge then Auth then Ready.
+      // For dev/testing we allow dev auth and also accept token mode.
+      send(ws, { t: 'challenge', serverId: `cloudyphone-${Date.now()}`, devAuthAllowed: true });
+      console.log(`[relay] challenge sent to ${name} (${uuid})`);
+      return;
+    }
+
+    case 'auth': {
+      // Minimal auth: accept dev/token for now (no Mojang verification).
+      const mode = String(msg.mode || '');
+      const token = String(msg.token || '');
+      if (!st.uuid) { send(ws, { t: 'error', code: 'auth', message: 'hello first' }); return; }
+      if (mode !== 'dev' && mode !== 'mojang' && mode !== 'token') {
+        send(ws, { t: 'error', code: 'auth', message: 'unsupported auth mode' }); return;
+      }
+      // TODO: verify Mojang token properly. For now accept to unblock testing.
+      const old = byUuid.get(st.uuid);
       if (old && old !== ws) { send(old, { t: 'error', code: 'replaced', message: 'signed in on another client' }); try { old.close(); } catch {} }
-      byUuid.set(uuid, ws);
-      if (!contacts.has(uuid)) contacts.set(uuid, new Set());
+      byUuid.set(st.uuid, ws);
+      if (!contacts.has(st.uuid)) contacts.set(st.uuid, new Set());
+      st.authed = true;
       send(ws, {
         t: 'ready',
         self: profileOf(st),
@@ -94,7 +112,7 @@ function handle(ws, msg) {
         limits: { maxText: 2000, maxImage: 196608, maxVideoFps: 30, maxAudioFrame: 1275, maxVideoFrame: 262144, maxJsonFrame: 524288, historyPage: 50 },
         tok: { enabled: false, windows: ['day', 'week', 'month', 'all'] }
       });
-      console.log(`[relay] authed ${name} (${uuid})`);
+      console.log(`[relay] authed ${st.name} (${st.uuid}) mode=${mode} token=${token ? 'yes' : 'no'}`);
       return;
     }
     case 'ping': send(ws, { t: 'pong', id: msg.id }); return;
